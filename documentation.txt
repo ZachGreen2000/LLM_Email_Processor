@@ -1,0 +1,41 @@
+📁 File inventory
+Path	Purpose
+emailIngestionHandler.js	entry point: reads the inbox, finds gov.uk URLs, orchestrates scraping, LLM extraction, validation and output.
+scraper.js	fetches a page, strips navigation/scripts and returns clean text; also detects, downloads and extracts new PDFs and keeps a simple hash store.
+llmExtraction.js	calls OpenAI with a prompt that classifies the text and, if relevant, returns structured fields.
+schema.js	a Zod schema (UpdateSchema) defining the shape of “relevant” updates.
+.env	holds environment variables (email credentials, OpenAI key).
+🔁 Pipeline walkthrough
+Email polling (emailIngestionHandler.js – readInbox)
+
+Connects via IMAP to Gmail, marks messages as seen and parses them.
+Extracts any https://www.gov.uk/... URLs using a regex.
+URL processing (same file – processEmail)
+
+Keeps a Set of processedUrls to avoid repeats.
+For each new URL it:
+Calls scrapePage(url).
+Page scraping & PDF handling (scraper.js)
+
+Uses axios + cheerio to load HTML, remove <script>, <nav>, etc., then returns the cleaned body text (trimmed to 12 000 chars).
+PDF support:
+collectPdfLinks finds links ending in .pdf.
+For each, it downloads the file, computes a SHA‑256 checksum, and tracks hashes in a simple JSON store (PdfStore).
+If the PDF is new, it saves it under Outputs/pdfs/ and runs pdf-parse to extract text (extractTextFromPdf).
+(You’ve been considering handing the extracted text to the LLM just like the HTML text.)
+LLM extraction (llmExtraction.js)
+
+extractUpdateFromPage(pageText, url) builds a prompt instructing the model to first classify relevance (education‑policy focus) and, if relevant, return a JSON object with title, organisation, policy_area, summary, key_changes and url.
+It sends that to gpt-4o-mini and parses the returned JSON.
+Validation (emailIngestionHandler.js)
+
+The object from the LLM is validated against UpdateSchema defined in schema.js (all fields required, url must be a valid URL).
+If the relevant flag is false, processing aborts for that URL.
+Output
+
+On a successful, relevant extraction the script builds a human‑readable string and writes it to a .txt file in Outputs, naming it from the title plus a timestamp.
+(The file contains both the structured fields and the full scraped text.)
+Utilities
+
+There are helpers such as sanitizeFileName and exportToTxt in emailIngestionHandler.js.
+The PdfStore maintains a pdfs.json record so old versions aren’t re‑processed; you can delete entries or files via new helper functions as discussed earlier.
